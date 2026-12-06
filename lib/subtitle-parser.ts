@@ -233,6 +233,7 @@ const LANGUAGE_ALIASES: Record<string, string> = {
 export function normalizeSubtitleLang(value?: string | null): string {
   const raw = String(value ?? "").trim().toLowerCase();
   if (!raw) return "";
+  if (/^(?:bahasa[\s_-]+indonesia|sub[\s_-]*indo)\b/.test(raw)) return "id";
   // "en-US", "en_US", "en[cc]" -> "en"
   const base = raw.split(/[^a-z]+/)[0] || raw;
   return LANGUAGE_ALIASES[base] ?? LANGUAGE_ALIASES[raw] ?? base;
@@ -244,17 +245,16 @@ export function isActualSubtitleTrack(track: SubtitleTrackLike | null | undefine
   if (!track?.url) return false;
   const url = track.url.toLowerCase();
   const label = (track.label || "").toLowerCase();
-  const lang = (track.lang || "").toLowerCase();
-  if (
-    url.includes("thumbnails") ||
-    url.includes("sprite") ||
-    label.includes("thumbnails") ||
-    label.includes("sprite") ||
-    (!label && !lang && url.endsWith(".vtt"))
-  ) {
-    return false;
-  }
-  return true;
+  return !/(?:thumbnail|thumbs?|sprite|storyboard)/.test(`${url} ${label}`);
+}
+
+export function collectSubtitleTracks(...groups: (readonly SubtitleTrackLike[] | undefined)[]): SubtitleTrackLike[] {
+  const seen = new Set<string>();
+  return groups.flatMap((tracks) => tracks ?? []).filter((track) => {
+    if (!isActualSubtitleTrack(track) || seen.has(track.url)) return false;
+    seen.add(track.url);
+    return true;
+  });
 }
 
 export function matchSubtitleTrack(
@@ -289,6 +289,27 @@ export function matchSubtitleTrack(
     }
   }
   return validTracks[0] ?? null;
+}
+
+export function selectPlaybackSubtitleTrack(
+  tracks: readonly SubtitleTrackLike[] | undefined,
+  preferredLanguage?: string | null,
+  selectedUrl?: string | null,
+): SubtitleTrackLike | null {
+  const valid = tracks?.filter(isActualSubtitleTrack) ?? [];
+  if (selectedUrl) {
+    const selected = valid.find((track) => track.url === selectedUrl);
+    if (selected) return selected;
+  }
+  const matched = matchSubtitleTrack(valid, preferredLanguage);
+  if (matched || normalizeSubtitleLang(preferredLanguage) !== "id") return matched;
+
+  // A VTT can be translated by the proxy; never auto-display a raw English SRT/ASS.
+  const vtt = valid.filter((track) => detectSubtitleFormat(track.url) === "vtt");
+  return vtt.find((track) => normalizeSubtitleLang(track.lang) === "en" && !/forced|dubtitle/i.test(track.label ?? ""))
+    ?? vtt.find((track) => normalizeSubtitleLang(track.lang) === "en")
+    ?? vtt[0]
+    ?? null;
 }
 
 export function parseSubtitle(content: string, format: "vtt" | "srt" | "ass"): ParsedSubtitle {

@@ -78,7 +78,7 @@ export function nativePlaybackHeaders(headers?: Record<string, string>) {
 
 export function isLuckynimeProxyUrl(url: string) {
   const s = String(url ?? "");
-  return s.includes("/api/v1/proxy?") || s.includes("/api/v1/hls-rendition?");
+  return /\/api\/v1\/(?:proxy|hls-rendition|subtitle(?:\.vtt)?)\?/.test(s);
 }
 
 export function luckynimeHlsRenditionUrl(

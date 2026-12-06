@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  collectSubtitleTracks,
   detectSubtitleFormat,
   detectSubtitleFormatFromContent,
   findActiveCues,
+  isActualSubtitleTrack,
   matchSubtitleTrack,
   normalizeSubtitleLang,
   parseSubtitle,
+  selectPlaybackSubtitleTrack,
 } from "../lib/subtitle-parser";
 
 const VTT = `WEBVTT
@@ -67,6 +70,9 @@ describe("subtitle parser spine", () => {
   it("normalizes language labels and matches the preferred track", () => {
     expect(normalizeSubtitleLang("english")).toBe("en");
     expect(normalizeSubtitleLang("en-US")).toBe("en");
+    expect(normalizeSubtitleLang("Bahasa Indonesia")).toBe("id");
+    expect(normalizeSubtitleLang("Sub Indo")).toBe("id");
+    expect(normalizeSubtitleLang("Bahasa Melayu")).not.toBe("id");
     expect(normalizeSubtitleLang("")).toBe("");
     const tracks = [
       { url: "https://cdn.example/ja.vtt", lang: "ja", label: "Japanese" },
@@ -81,6 +87,31 @@ describe("subtitle parser spine", () => {
     expect(matchSubtitleTrack([...enOnly, { url: "https://cdn.example/id.vtt", lang: "id" }], "id")?.url).toBe("https://cdn.example/id.vtt");
     expect(matchSubtitleTrack(tracks, null)?.url).toBe("https://cdn.example/ja.vtt");
     expect(matchSubtitleTrack([], "en")).toBeNull();
+  });
+
+  it("auto-translates an English VTT when Indonesian is unavailable without rendering English SRT", () => {
+    const en = { url: "https://cdn.example/eng.vtt", lang: "en", label: "English" };
+    const srt = { url: "https://cdn.example/eng.srt", lang: "en", label: "English SRT" };
+    const id = { url: "https://cdn.example/indo.vtt", lang: "id", label: "Indonesia" };
+    expect(matchSubtitleTrack([en], "id")).toBeNull();
+    expect(selectPlaybackSubtitleTrack([srt, en], "id")).toBe(en);
+    expect(selectPlaybackSubtitleTrack([srt], "id")).toBeNull();
+    expect(selectPlaybackSubtitleTrack([en, id], "id")).toBe(id);
+    expect(selectPlaybackSubtitleTrack([id, srt], "id", srt.url)).toBe(srt);
+    const labeledId = { url: "https://cdn.example/id-labeled.vtt", label: "Bahasa Indonesia", lang: "und" };
+    expect(matchSubtitleTrack([labeledId], "id")).toBe(labeledId);
+  });
+
+  it("keeps unlabeled VTT captions but excludes thumbnails and storyboards", () => {
+    expect(isActualSubtitleTrack({ url: "https://cdn.example/episode.vtt" })).toBe(true);
+    expect(isActualSubtitleTrack({ url: "https://cdn.example/thumbnails.vtt" })).toBe(false);
+    expect(isActualSubtitleTrack({ url: "https://cdn.example/storyboard.vtt" })).toBe(false);
+    const id = { url: "https://cdn.example/id.vtt", lang: "id" };
+    expect(collectSubtitleTracks(
+      [{ url: "https://cdn.example/thumbnails.vtt" }],
+      [id],
+      [id],
+    )).toEqual([id]);
   });
 
   it("finds active cues at a playback position", () => {

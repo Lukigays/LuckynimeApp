@@ -6,6 +6,11 @@ This is the public record of meaningful native Android releases. For the current
 
 ## Unreleased
 
+## v2.1.8 — Subtitle Lebih Andal Saat Streaming
+
+- Pemutar memuat subtitle dari track sumber, stream, atau server; track VTT dapat diterjemahkan otomatis ke Bahasa Indonesia saat track Indonesia tidak tersedia.
+- Permintaan subtitle dicoba ulang saat jaringan/proxy bermasalah, dibatalkan saat berganti episode/server, dan kini menampilkan opsi coba lagi bila gagal.
+
 ## v2.1.7 — Fullscreen Tetap Aktif Saat Pindah Episode
 
 - Pemutar mempertahankan fullscreen, orientasi landscape, dan mode immersive saat pindah episode secara manual maupun autoplay. Mode biasa tetap berlaku bila fullscreen dimatikan.

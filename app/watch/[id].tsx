@@ -81,7 +81,8 @@ import { NativeScreen } from "@/components/screen";
 import { SubtitleRenderer } from "@/components/subtitle-renderer";
 import { SleepTimerPill } from "@/components/sleep-timer";
 import { chrome } from "@/components/player/chrome-styles";
-import { parseSubtitle, detectSubtitleFormat, detectSubtitleFormatFromContent, findActiveCues, matchSubtitleTrack, isActualSubtitleTrack, normalizeSubtitleLang, type SubtitleCue } from "@/lib/subtitle-parser";
+import { collectSubtitleTracks, findActiveCues, matchSubtitleTrack, normalizeSubtitleLang, selectPlaybackSubtitleTrack, type SubtitleCue } from "@/lib/subtitle-parser";
+import { fetchSubtitleCues } from "@/lib/subtitle-loader";
 import { loadSubtitlePreferences, saveSubtitlePreferences, getSubtitlePreferencesSync, SUBTITLE_FONTS, BG_OPACITY_PRESETS, OUTLINE_PRESETS, clampSubtitleOffset, formatSubtitleOffset, SUBTITLE_OFFSET_MIN, SUBTITLE_OFFSET_MAX, SUBTITLE_OFFSET_STEP, type SubtitlePreferences } from "@/lib/subtitle-preferences";
 import { loadPlaybackSettings, savePlaybackSetting } from "@/lib/user-settings";
 import { resolveNextEpisode, resolvePrevEpisode } from "@/lib/up-next";
@@ -437,6 +438,8 @@ export default function WatchScreen() {
   const [subtitlePrefs, setSubtitlePrefs] = useState<SubtitlePreferences>(() => getSubtitlePreferencesSync());
   const [selectedTrackUrl, setSelectedTrackUrl] = useState<string | null>(null);
   const [activeSubtitles, setActiveSubtitles] = useState<SubtitleCue[]>([]);
+  const [subtitleLoadError, setSubtitleLoadError] = useState(false);
+  const [subtitleRetryNonce, setSubtitleRetryNonce] = useState(0);
   const [playerLocked, setPlayerLocked] = useState(false);
   const [lastPlayerError, setLastPlayerError] = useState<string | null>(null);
   const [userLiked, setUserLiked] = useState<boolean | null>(null);
@@ -752,12 +755,7 @@ export default function WatchScreen() {
   }, []);
 
   const availableSubtitles = useMemo(() => {
-    const raw = source?.subtitles?.length
-      ? source.subtitles
-      : stream?.subtitles?.length
-        ? stream.subtitles
-        : activeProvider?.subtitles ?? [];
-    return raw.filter(isActualSubtitleTrack);
+    return collectSubtitleTracks(source?.subtitles, stream?.subtitles, activeProvider?.subtitles);
   }, [source?.subtitles, stream?.subtitles, activeProvider?.subtitles]);
 
   // Reset explicit per-track URL override when changing episode, server, or dub/sub mode.
@@ -766,89 +764,56 @@ export default function WatchScreen() {
   }, [animeId, episode, serverIndex, language]);
 
   const activeSubtitleTrack = useMemo(() => {
-    if (!availableSubtitles.length) return null;
-    if (selectedTrackUrl) {
-      const explicit = availableSubtitles.find((item) => item.url === selectedTrackUrl);
-      if (explicit) return explicit;
-    }
-    return matchSubtitleTrack(availableSubtitles, subtitlePrefs?.preferredLanguage ?? "id");
+    return selectPlaybackSubtitleTrack(availableSubtitles, subtitlePrefs?.preferredLanguage ?? "id", selectedTrackUrl);
   }, [availableSubtitles, selectedTrackUrl, subtitlePrefs?.preferredLanguage]);
 
+  const subtitleHeadersKey = JSON.stringify(nativePlaybackHeaders({ ...activeProvider?.headers, ...playbackHeaders, ...stream?.headers }) ?? {});
+
   useEffect(() => {
-    if (!activeSubtitleTrack?.url || subtitlePrefs?.enabled === false) {
+    if (!source?.url || !activeSubtitleTrack?.url || subtitlePrefs?.enabled === false) {
       parsedCuesRef.current = [];
       setActiveSubtitles([]);
+      setSubtitleLoadError(false);
       return;
     }
-    const rawTrackUrl = activeSubtitleTrack.url;
-    const urlFormat = detectSubtitleFormat(rawTrackUrl);
-    const isAlreadyProxied =
-      rawTrackUrl.includes("/api/v1/proxy?") || rawTrackUrl.includes("/api/v1/subtitle");
-    const baseSubtitleUrl = isAlreadyProxied
-      ? luckynimeProxyUrl(rawTrackUrl)
-      : luckynimeProxyUrl(rawTrackUrl, nativePlaybackHeaders(playbackHeadersMirrorRef.current));
+    if (isDeviceOffline) return;
 
-    // Pastikan otomatis terjemah ke Bahasa Indonesia apabila preferensi adalah "id"
-    // dan track sumber dari server belum berbahasa Indonesia / belum memiliki translate=id.
+    parsedCuesRef.current = [];
+    setActiveSubtitles([]);
+    setSubtitleLoadError(false);
+    const rawTrackUrl = activeSubtitleTrack.url;
+    const baseSubtitleUrl = luckynimeProxyUrl(rawTrackUrl, JSON.parse(subtitleHeadersKey));
+
     const wantsIndonesian = normalizeSubtitleLang(subtitlePrefs?.preferredLanguage ?? "id") === "id";
     const trackIsIndonesian =
-      normalizeSubtitleLang(activeSubtitleTrack.lang) === "id" ||
-      normalizeSubtitleLang(activeSubtitleTrack.label) === "id" ||
+      Boolean(matchSubtitleTrack([activeSubtitleTrack], "id")) ||
       baseSubtitleUrl.includes("translate=id");
     const versionedBaseUrl =
       baseSubtitleUrl.includes("/api/v1/proxy?") && !baseSubtitleUrl.includes("sv=")
         ? `${baseSubtitleUrl}&sv=2`
         : baseSubtitleUrl;
-    const subtitleUrl =
-      wantsIndonesian && !trackIsIndonesian && !selectedTrackUrl && versionedBaseUrl.includes("/api/v1/proxy?")
-        ? `${versionedBaseUrl}&translate=id`
-        : versionedBaseUrl;
-
-    let cancelled = false;
-    const loadTrack = async () => {
-      const attemptFetch = async (targetUrl: string) => {
-        const res = await fetch(targetUrl, {
-          headers: { Accept: "text/vtt, text/plain, */*" },
-        });
-        if (!res.ok) throw new Error(`subtitle ${res.status}`);
-        return res.text();
-      };
-
-      let text = "";
-      try {
-        text = await attemptFetch(subtitleUrl);
-      } catch {
-        // Retry once cleanly in case a serverless cold-start or transient network hiccup occurred.
-        if (cancelled) return;
-        await new Promise((r) => setTimeout(r, 400));
-        if (cancelled) return;
-        text = await attemptFetch(subtitleUrl);
-      }
-
-      if (cancelled || !text.trim()) {
-        if (!cancelled) {
-          parsedCuesRef.current = [];
-          setActiveSubtitles([]);
-        }
-        return;
-      }
-      const format = urlFormat ?? detectSubtitleFormatFromContent(text);
-      const parsed = parseSubtitle(text, format);
-      if (cancelled) return;
-      parsedCuesRef.current = parsed.cues;
-      setActiveSubtitles(findActiveCues(parsed.cues, currentTimeRef.current - subtitleOffsetRef.current));
-    };
-
-    void loadTrack().catch(() => {
-      if (!cancelled) {
+    const manuallySelected = selectedTrackUrl === activeSubtitleTrack.url;
+    const autoTranslate = wantsIndonesian && !trackIsIndonesian && !manuallySelected &&
+      /\/api\/v1\/(?:proxy|subtitle(?:\.vtt)?)\?/.test(versionedBaseUrl);
+    const subtitleUrl = autoTranslate ? `${versionedBaseUrl}&translate=id` : versionedBaseUrl;
+    const translatedVttExpected = autoTranslate || /[?&]translate=id(?:&|$)/.test(versionedBaseUrl);
+    const controller = new AbortController();
+    void fetchSubtitleCues(subtitleUrl, controller.signal, translatedVttExpected)
+      .then((cues) => {
+        if (controller.signal.aborted) return;
+        parsedCuesRef.current = cues;
+        setActiveSubtitles(findActiveCues(cues, currentTimeRef.current - subtitleOffsetRef.current));
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
         parsedCuesRef.current = [];
         setActiveSubtitles([]);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeSubtitleTrack?.url, subtitlePrefs?.enabled]);
+        setSubtitleLoadError(true);
+      });
+    return () => controller.abort();
+  }, [source?.url, activeSubtitleTrack,
+    subtitlePrefs?.enabled, subtitlePrefs?.preferredLanguage, selectedTrackUrl, subtitleHeadersKey,
+    isDeviceOffline, subtitleRetryNonce]);
 
   // Positive offset = subs appear later (evaluate an earlier cue time),
   // negative = subs appear earlier. Re-selects immediately when it changes
@@ -3109,6 +3074,10 @@ export default function WatchScreen() {
     () => (subtitlePrefs?.enabled !== false ? activeSubtitleTrack?.url ?? null : null),
     [activeSubtitleTrack?.url, subtitlePrefs?.enabled],
   );
+  const canAutoTranslate = !matchSubtitleTrack(availableSubtitles, "id") &&
+    Boolean(selectPlaybackSubtitleTrack(availableSubtitles, "id"));
+  const autoIndonesian = canAutoTranslate && selectedTrackUrl !== activeSubtitleTrack?.url &&
+    normalizeSubtitleLang(subtitlePrefs?.preferredLanguage ?? "id") === "id" && subtitlePrefs?.enabled !== false;
 
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const bufferPct = duration > 0 && playableDuration > 0 ? Math.min(100, (playableDuration / duration) * 100) : 0;
@@ -3858,8 +3827,13 @@ export default function WatchScreen() {
               <Pressable onPress={() => updateSubtitlePrefs({ enabled: false })} style={[ps.chip, subtitlePrefs && !subtitlePrefs.enabled && ps.chipActive]}>
                 <Text style={[ps.chipText, subtitlePrefs && !subtitlePrefs.enabled && ps.chipTextActive]}>{t("player.off")}</Text>
               </Pressable>
+              {canAutoTranslate ? (
+                <Pressable onPress={() => { setSelectedTrackUrl(null); updateSubtitlePrefs({ enabled: true, preferredLanguage: "id" }); }} style={[ps.chip, autoIndonesian && ps.chipActive]}>
+                  <Text style={[ps.chipText, autoIndonesian && ps.chipTextActive]}>Indonesia (otomatis)</Text>
+                </Pressable>
+              ) : null}
               {availableSubtitles.map((sub) => {
-                const active = Boolean(subtitlePrefs?.enabled !== false && selectedSubtitleUrl === sub.url);
+                const active = Boolean(subtitlePrefs?.enabled !== false && selectedSubtitleUrl === sub.url && !autoIndonesian);
                 return (
                   <Pressable
                     key={sub.url}
@@ -3877,6 +3851,14 @@ export default function WatchScreen() {
               })}
             </> : <Text style={ps.emptyLine}>{t("player.noTracks")}</Text>}
           </View>
+          {subtitlePrefs?.enabled !== false && !activeSubtitleTrack && availableSubtitles.length > 0 ? (
+            <Text style={ps.emptyLine}>Subtitle Indonesia belum tersedia. Pilih track bahasa lain.</Text>
+          ) : null}
+          {subtitleLoadError && subtitlePrefs?.enabled !== false ? (
+            <Pressable onPress={() => setSubtitleRetryNonce((n) => n + 1)} accessibilityRole="button" accessibilityLabel="Retry subtitle loading" style={ps.chip}>
+              <Text style={ps.chipText}>Subtitle gagal dimuat - Coba lagi</Text>
+            </Pressable>
+          ) : null}
 
           <Text style={ps.sectionLabel}>{t("player.subtitleSize")}</Text>
           <View style={ps.chipRow}>
@@ -5545,4 +5527,3 @@ function FullscreenCornersIcon({ size = 20, exit = false }: { size?: number; exi
     </Svg>
   );
 }
-
