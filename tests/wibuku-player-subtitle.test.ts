@@ -66,6 +66,26 @@ describe("Wibuku-style player & clean white Indonesian subtitles", () => {
     expect(reloaded.fontSize).toBe(18);
   });
 
+  it("keeps automatic selection Indonesian even after an old English track choice", async () => {
+    mockStore.set(
+      "luckynime.subtitle-preferences.v4",
+      JSON.stringify({
+        enabled: true,
+        preferredLanguage: "en",
+        fontSize: 15,
+        bgOpacity: 0,
+        outlineThickness: 2,
+        fontFamily: "default",
+        timeOffset: 0,
+      }),
+    );
+
+    const loaded = await loadSubtitlePreferences();
+    expect(loaded.preferredLanguage).toBe("id");
+    expect(loaded.enabled).toBe(true);
+    expect(loaded.fontSize).toBe(15);
+  });
+
   it("prioritizes Indonesian track automatically when matching subtitle tracks", () => {
     const tracks = [
       { url: "https://cdn.example/en.vtt", lang: "en", label: "English", default: true },

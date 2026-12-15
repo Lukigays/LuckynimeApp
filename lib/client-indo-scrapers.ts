@@ -2,7 +2,7 @@ import { getAnimeById } from "@/lib/anilist";
 import { CHROME_ANDROID_UA } from "@/lib/luckynime-api";
 import type { Server, StreamSource } from "@/lib/types";
 
-const SAMEHADAKU_BASE = "https://v2.samehadaku.how";
+const SAMEHADAKU_BASE = "https://v1.samehadaku.si";
 const OPLOVERZ_BASE = "https://oploverz.am";
 const ANOBOY_BASE = "https://anoboy.be";
 
@@ -141,7 +141,7 @@ async function scrapeSamehadakuClient(
     for (const q of queries.slice(0, 3)) {
       try {
         const html = await fetchTextFast(`${SAMEHADAKU_BASE}/?s=${encodeURIComponent(q)}`, `${SAMEHADAKU_BASE}/`, 5500);
-        const linkRe = /<a[^>]+href="(https:\/\/v2\.samehadaku\.how\/anime\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+        const linkRe = /<a[^>]+href="(https?:\/\/[^"\/]*samehadaku\.[^"\/]+\/anime\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
         let m: RegExpExecArray | null;
         while ((m = linkRe.exec(html)) !== null) {
           const href = m[1]!;
@@ -170,7 +170,7 @@ async function scrapeSamehadakuClient(
 
   try {
     const animeHtml = await fetchTextFast(animeUrl, `${SAMEHADAKU_BASE}/`, 5500);
-    const epRe = /<a[^>]+href="(https:\/\/v2\.samehadaku\.how\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+    const epRe = /<a[^>]+href="(https?:\/\/[^"\/]*samehadaku\.[^"\/]+\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
     let epUrl: string | null = null;
     let fallbackEpUrl: string | null = null;
     let m: RegExpExecArray | null;
@@ -193,6 +193,15 @@ async function scrapeSamehadakuClient(
       }
     }
     if (!epUrl && episode === 1 && isMovie) epUrl = fallbackEpUrl;
+    if (!epUrl) {
+      const slug = animeUrl.match(/\/anime\/([^/]+)\/?/)?.[1];
+      if (slug && episode > 0) {
+        const probeUrl = `${SAMEHADAKU_BASE}/${slug}-episode-${episode}/`;
+        epUrl = await fetchTextFast(probeUrl, animeUrl, 5500)
+          .then((html) => (html.length > 2000 ? probeUrl : null))
+          .catch(() => null);
+      }
+    }
     if (!epUrl) return [];
 
     const epHtml = await fetchTextFast(epUrl, animeUrl, 6000);
@@ -200,9 +209,9 @@ async function scrapeSamehadakuClient(
 
     // Default iframe (Wibufile direct MP4)
     const iframeMatch = epHtml.match(/<iframe[^>]+src="([^"]+)"/i);
-    const embedSrc = iframeMatch?.[1]?.startsWith("//")
-      ? `https:${iframeMatch[1]}`
-      : iframeMatch?.[1] ?? "";
+    const scriptEmbedMatch = epHtml.match(/<script[^>]+src="(https?:\/\/[^"]+\/embed\/[^"]*)"/i);
+    const decodedEmbed = decodeHtml(iframeMatch?.[1] || scriptEmbedMatch?.[1] || "");
+    const embedSrc = decodedEmbed.startsWith("//") ? `https:${decodedEmbed}` : decodedEmbed;
 
     if (embedSrc && /wibufile\.com\/embed\//i.test(embedSrc)) {
       const mp4 = await resolveWibufileDirectMp4(embedSrc);

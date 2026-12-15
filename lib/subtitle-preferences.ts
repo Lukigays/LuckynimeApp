@@ -54,6 +54,7 @@ export async function loadSubtitlePreferences(): Promise<SubtitlePreferences> {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = { ...DEFAULTS, ...JSON.parse(raw) } as SubtitlePreferences;
+      parsed.preferredLanguage = DEFAULTS.preferredLanguage;
       cached = parsed;
       return parsed;
     }

@@ -6,6 +6,11 @@ This is the public record of meaningful native Android releases. For the current
 
 ## Unreleased
 
+## v2.1.9 — Subtitle Tetap Indonesia & Samehadaku Kembali
+
+- Preferensi subtitle otomatis kini selalu Bahasa Indonesia; memilih track lain hanya berlaku untuk episode berjalan sehingga subtitle tidak lagi bolak-balik Inggris/Indonesia.
+- Samehadaku tersedia kembali lewat domain baru v1.samehadaku.si, termasuk episode lama di luar daftar 100 episode terbaru dan halaman dengan embed file.fm.
+
 ## v2.1.8 — Subtitle Lebih Andal Saat Streaming
 
 - Pemutar memuat subtitle dari track sumber, stream, atau server; track VTT dapat diterjemahkan otomatis ke Bahasa Indonesia saat track Indonesia tidak tersedia.

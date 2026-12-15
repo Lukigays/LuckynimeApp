@@ -3839,7 +3839,7 @@ export default function WatchScreen() {
                     key={sub.url}
                     onPress={() => {
                       setSelectedTrackUrl(sub.url);
-                      updateSubtitlePrefs({ enabled: true, preferredLanguage: sub.lang || sub.label || "id" });
+                      updateSubtitlePrefs({ enabled: true });
                     }}
                     style={[ps.chip, active && ps.chipActive]}
                   >
